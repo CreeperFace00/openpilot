@@ -31,6 +31,7 @@ AT_INIT = [
   "AT&C1",      # DCD pin follows carrier state (V.250 default)
   "AT+CREG=2",  # registration URCs include location info
   "AT+CGREG=2", # GPRS registration URCs include location info
+  "AT+CEREG=2", # EPS (LTE) registration URCs include location info
 ]
 CREG = {0: "not_registered", 1: "home", 2: "searching", 3: "denied", 4: "unknown", 5: "roaming"}
 # 3GPP TS 27.007 +COPS <AcT> -> network type
@@ -338,18 +339,22 @@ class Modem:
 
     reg = self._parse_reg(v)
     greg = self._parse_reg(self._atv("AT+CGREG?", "+CGREG:") or "")
-    logging.debug(f"creg={reg} cgreg={greg} roaming_allowed={self._roaming_allowed}")
+    ereg = self._parse_reg(self._atv("AT+CEREG?", "+CEREG:") or "")
+    logging.debug(f"creg={reg} cgreg={greg} cereg={ereg} roaming_allowed={self._roaming_allowed}")
 
-    if reg == "roaming" and not self._roaming_allowed:
-      self._publish_state(registration=reg)
+    # effective registration: EPS is authoritative on LTE; fall back to CS for 2G/3G
+    eff = ereg if ereg in ("home", "roaming") else reg
+
+    if not self._roaming_allowed and "roaming" in (reg, ereg):
+      self._publish_state(registration="roaming")
       return State.SEARCHING
 
-    if reg in ("home", "roaming") and greg in ("home", "roaming"):
-      self._publish_state(registration=reg)
+    if ereg in ("home", "roaming") or (reg in ("home", "roaming") and greg in ("home", "roaming")):
+      self._publish_state(registration=eff)
       return State.CONNECTING
 
-    if reg != self.S.get("registration"):
-      self._publish_state(registration=reg)
+    if eff != self.S.get("registration"):
+      self._publish_state(registration=eff)
     return self._searching_idle()
 
   def _searching_idle(self):
